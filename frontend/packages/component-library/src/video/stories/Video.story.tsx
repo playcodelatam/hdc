@@ -3,16 +3,25 @@ import {within, expect} from '@storybook/test';
 
 import Video from '../index';
 
+const ignoreRegions = [
+  {
+    selector: '.ytp-impression-link',
+  },
+];
+
 export default {
   title: 'DesignSystem/Video',
   component: Video,
+  parameters: {
+    ignoreRegions,
+  },
 } as Meta;
 type Story = StoryObj<typeof Video>;
 
 //
 // TEMPLATE
 //
-export const DefaultVideo: Story = {
+export const DefaultVideoT: Story = {
   args: {
     videoTitle: "What Most Schools Don't Teach",
     youTubeId: 'nKIu9yen5nc',
@@ -23,20 +32,15 @@ export const DefaultVideo: Story = {
     const video = await canvas.findByTitle("What Most Schools Don't Teach");
 
     // check if video is visible
-    expect(video).toBeVisible();
+    await expect(video).toBeVisible();
   },
 };
 
-export const VideoWithCaption: Story = {
+export const VideoWithCaptionT: Story = {
   args: {
     videoTitle: "What Most Schools Don't Teach",
     youTubeId: 'nKIu9yen5nc',
     showCaption: true,
-  },
-  parameters: {
-    eyes: {
-      ignoreRegions: [{selector: '.ytp-impression-link'}],
-    },
   },
   play: async ({canvasElement}) => {
     const canvas = within(canvasElement);
@@ -45,14 +49,14 @@ export const VideoWithCaption: Story = {
     const caption = canvas.getByText("What Most Schools Don't Teach");
 
     // check if video is visible
-    expect(video).toBeVisible();
+    await expect(video).toBeVisible();
 
     // check if caption is visible
-    expect(caption).toBeVisible();
+    await expect(caption).toBeVisible();
   },
 };
 
-export const VideoWithFallback: Story = {
+export const VideoWithFallbackT: Story = {
   args: {
     videoTitle: "What Most Schools Don't Teach",
     videoFallback:
@@ -61,6 +65,9 @@ export const VideoWithFallback: Story = {
     showCaption: false,
   },
   parameters: {
+    eyes: {
+      ignoreRegions,
+    },
     docs: {
       description: {
         story:
@@ -75,10 +82,10 @@ export const VideoWithFallback: Story = {
     const download = canvas.getByRole('link');
 
     // check if video is visible
-    expect(video).toBeVisible();
+    await expect(video).toBeVisible();
 
     // check if download button is visible
-    expect(download).toBeVisible();
+    await expect(download).toBeVisible();
   },
 };
 
@@ -98,12 +105,12 @@ export const VideoWithCaptionAndFallback: Story = {
     const download = canvas.getByRole('link');
 
     // check if video is visible
-    expect(video).toBeVisible();
+    await expect(video).toBeVisible();
 
     // check if caption is visible
-    expect(caption).toBeVisible();
+    await expect(caption).toBeVisible();
 
     // check if download button is visible
-    expect(download).toBeVisible();
+    await expect(download).toBeVisible();
   },
 };
