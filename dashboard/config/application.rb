@@ -229,11 +229,6 @@ module Dashboard
     # Make sure dependency auto loading is enabled across all environments.
     # See http://edgeguides.rubyonrails.org/upgrading_ruby_on_rails.html#autoloading-is-disabled-after-booting-in-the-production-environment
     config.enable_dependency_loading = true
-
-    if CDO.newrelic_logging
-      require 'newrelic_rpm'
-    end
-
     config.assets.image_optim = false unless CDO.image_optim
 
     config.experiment_cache_time_seconds = 60
@@ -243,5 +238,8 @@ module Dashboard
 
     config.active_job.queue_adapter = CDO.active_job_queue_adapter
     config.active_job.default_queue_name = CDO.active_job_queues[:default]
+
+    config.rails_semantic_logger.format = :json             # Log in JSON format
+    config.logger = SemanticLogger['Rails']                 # Use Semantic Logger
   end
 end
