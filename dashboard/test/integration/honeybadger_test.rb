@@ -13,6 +13,10 @@ class HoneybadgerTest < ActionDispatch::IntegrationTest
       get 'raise_error' => 'honeybadger_error#raise_error'
     end
 
+    # Stop the service
+    Honeybadger.stop
+
+    # Re-configure
     Honeybadger.configure do |config|
       @original_backend = config.backend
       config.backend = 'test'
@@ -24,6 +28,10 @@ class HoneybadgerTest < ActionDispatch::IntegrationTest
   teardown do
     Rails.application.reload_routes!
 
+    # Stop the service
+    Honeybadger.stop
+
+    # Re-configure
     Honeybadger.configure do |config|
       config.backend = @original_backend
       config.api_key = @original_api_key
@@ -34,7 +42,6 @@ class HoneybadgerTest < ActionDispatch::IntegrationTest
   FILTERED = "[FILTERED]"
 
   test "does NOT log encrypted data" do
-    skip 'races the reconfiguration and errors if it contacts real honeybadger server'
     student = create :student
     sign_in student
 
