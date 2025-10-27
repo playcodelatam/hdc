@@ -18,6 +18,15 @@ services:
     image: redis
     ports:
       - 6379
+  - name: ci-tests-mysql
+    image: mysql:8.0
+    ports:
+      - 3306
+    environment:
+      # TODO: GRANT SELECT ON dashboard_test.* TO 'readonly'@'localhost';
+      MYSQL_ALLOW_EMPTY_PASSWORD: yes
+      MYSQL_USER: readonly
+      MYSQL_PASSWORD: ''
 
 steps:
   - name: bin/drone/shell
@@ -43,7 +52,7 @@ steps:
   - name: get-cached-staging-build
     image: plugins/s3-cache
     settings:
-      filename: cache-staging-ci-build.tar.gz
+      filename: cache-staging-ci-build-external-mysql.tar.gz
       endpoint: s3://cdo-drone
       restore: true
       debug: true
@@ -80,7 +89,7 @@ steps:
   - name: unit-tests
     # see: docker/ci/Dockerfile
     # TODO: switch to codedotorg/cdo-ci
-    image: codedotorg/code-dot-org:1.16
+    image: codedotorg/cdo-ci:mysqlless
     pull: always
     environment:
       CI_JOB: 'unit_tests'
@@ -122,6 +131,15 @@ services:
     image: redis
     ports:
       - 6379
+  - name: ci-tests-mysql
+    image: mysql:8.0
+    ports:
+      - 3306
+    environment:
+      # TODO: GRANT SELECT ON dashboard_test.* TO 'readonly'@'localhost';
+      MYSQL_ALLOW_EMPTY_PASSWORD: yes
+      MYSQL_USER: readonly
+      MYSQL_PASSWORD: ''
 
 steps:
   - name: bin/drone/shell
@@ -152,7 +170,7 @@ steps:
       - name: mysql
         path: /drone/src/var/lib/mysql
     settings:
-      filename: cache-staging-ci-build.tar.gz
+      filename: cache-staging-ci-build-external-mysql.tar.gz
       endpoint: s3://cdo-drone
       restore: true
       debug: true
@@ -190,11 +208,8 @@ steps:
   - name: ui-tests
     # see: docker/ci/Dockerfile
     # TODO: switch to codedotorg/cdo-ci
-    image: codedotorg/code-dot-org:1.16
+    image: codedotorg/cdo-ci:mysqlless
     pull: always
-    volumes:
-      - name: mysql
-        path: /var/lib/mysql
     environment:
       CI_JOB: 'ui_tests'
       # Each Drone secret below must be explicitly written to locals.yml in /docker/ci/scripts/prepare_ci_tests.sh
@@ -212,7 +227,8 @@ steps:
     commands:
       # Cached data gets restored by the root user, so we need to reassign
       - sudo chown -R ci:ci .
-      - sudo chown -R mysql:mysql /var/lib/mysql
+      # Restore cached database
+      - mysql -uroot < all_databases.sql
       # Depended on by CI: https://github.com/code-dot-org/code-dot-org/blob/048e4ddffd52e62fd6a13566ea6ccd38a6701d89/lib/cdo/ci.rb/#L16
       - export GIT_COMMIT=$DRONE_COMMIT
       - export CI_BASE_BRANCH=$DRONE_TARGET_BRANCH
@@ -222,10 +238,6 @@ steps:
       - /entrypoint.sh docker/ci/scripts/ui_tests.sh || EXIT_CODE=$?
       - while pgrep bash >/dev/null; do echo "found bash process; keeping container alive"; sleep 20; done
       - exit $EXIT_CODE
-
-volumes:
-  - name: mysql
-    temp: {}
 
 trigger:
   branch:
@@ -253,6 +265,17 @@ name: cache-staging-build
 clone:
   disable: true
 
+services:
+  - name: ci-tests-mysql
+    image: mysql:8.0
+    ports:
+      - 3306
+    environment:
+      # TODO: GRANT SELECT ON dashboard_test.* TO 'readonly'@'localhost';
+      MYSQL_ALLOW_EMPTY_PASSWORD: yes
+      MYSQL_USER: readonly
+      MYSQL_PASSWORD: ''
+
 steps:
   - name: clone
     image: bitnamilegacy/git
@@ -265,24 +288,23 @@ steps:
       # DRONE_REPO_OWNER = organization name (e.g., "code-dot-org")
       # DRONE_REPO_NAME = repository name (e.g., "code-dot-org")
       - AUTHENTICATED_GITHUB_URL="https://$GITHUB_TOKEN@github.com/$DRONE_REPO_OWNER/$DRONE_REPO_NAME.git"
-      - git clone --branch $DRONE_BRANCH $AUTHENTICATED_GITHUB_URL .
+      # - git clone --branch $DRONE_BRANCH $AUTHENTICATED_GITHUB_URL .
+      - git clone --branch $DRONE_SOURCE_BRANCH $AUTHENTICATED_GITHUB_URL .
 
   # Do all the work necessary to run UI tests so we can capture a complete
   # snapshot of the fully-built project and resulting database, but don't
   # actually run the tests.
   - name: prepare-ci-tests
-    image: codedotorg/code-dot-org:1.16
+    image: codedotorg/cdo-ci:mysqlless
     pull: always
     environment:
       CI_JOB: 'ui_tests'
       PROPERTIES_ENCRYPTION_KEY:
         from_secret: PROPERTIES_ENCRYPTION_KEY
-    volumes:
-      - name: mysql
-        path: /var/lib/mysql
     commands:
       - sudo chown -R ci:ci .
       - /entrypoint.sh docker/ci/scripts/prepare_ci_tests.sh
+      - mysqldump -uroot --all-databases > all_databases.sql
 
   - name: cache-staging-ci-build
     image: plugins/s3-cache
@@ -290,28 +312,31 @@ steps:
       - name: mysql
         path: /var/lib/mysql
     settings:
-      filename: cache-staging-ci-build.tar.gz
+      filename: cache-staging-ci-build-external-mysql.tar.gz
       endpoint: s3://cdo-drone
       rebuild: true
       debug: true
       pull: true
       mount:
         - .
-        - /var/lib/mysql
 
-volumes:
-  - name: mysql
-    temp: {}
+# trigger:
+#   branch:
+#     - "staging"
+#     - "staging-next"
+#   event:
+#     - push
 
 trigger:
   branch:
-    - "staging"
-    - "staging-next"
+    exclude:
+      - "production"
+      - "test"
+      - "levelbuilder"
   event:
-    - push
-
+    - pull_request
 ---
 kind: signature
-hmac: 017c2f750c43c36090a68e67662a4f86d4aee137f83b7be90da61181e79d8c35
+hmac: b1cbe78b8a31f38c2fb3ee463b3c5fd617cb18984e4bca0b65a93828143a013b
 
 ...
