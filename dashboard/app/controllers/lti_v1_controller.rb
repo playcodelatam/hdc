@@ -150,6 +150,8 @@ class LtiV1Controller < ApplicationController
         }
       end
 
+      CDO.log.info("Deep Linking Settings: #{decoded_jwt[:'https://purl.imsglobal.org/spec/lti-dl/claim/deep_linking_settings']&.to_json}")
+
       user = Queries::Lti.get_user(decoded_jwt)
       target_link_uri = decoded_jwt[:'https://purl.imsglobal.org/spec/lti/claim/target_link_uri']
       launch_context = decoded_jwt[Policies::Lti::LTI_CONTEXT_CLAIM]
