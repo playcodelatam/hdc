@@ -1,0 +1,47 @@
+default: &default
+  animals:
+    [
+      wolf,
+      moose,
+      frog,
+      tiger,
+      frilled_lizard,
+      axolotl,
+      fox,
+      giraffe,
+      turtle,
+      jellyfish,
+      koala,
+      rabbit,
+      cat,
+      dog,
+      squirrel,
+      planet,
+      mushroom,
+      flame,
+      volcano,
+      zombie,
+    ]
+  attire:
+    [
+      headscarf,
+      sunglasses,
+      headphones,
+      crown,
+      beanie,
+      colorful_hair,
+      no_accessories,
+    ]
+  adjectives: [happy, silly, sleepy, surprised, confused, fierce]
+  repeats_per_combo: 2
+  namespace: "media/musiclab/generate/dancer"
+  bucket: "cdo-curriculum"
+
+development:
+  <<: *default
+
+test:
+  <<: *default
+
+production:
+  <<: *default
