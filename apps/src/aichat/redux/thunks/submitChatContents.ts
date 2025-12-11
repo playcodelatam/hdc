@@ -1,10 +1,12 @@
 import {createAsyncThunk} from '@reduxjs/toolkit';
 
 import {
-  clearChatMessagePending,
+  addEventToChatEventsCurrent,
   clearStagedFiles,
   clearUserAddedSelectionContext,
-  setChatMessagePending,
+  setChatMessageSent,
+  updateChatMessageStatus,
+  updateChatMessageText,
 } from '@cdo/apps/aichat/redux/slice';
 import {Role} from '@cdo/apps/aiComponentLibrary/chatMessage/types';
 import {sendProgressReport} from '@cdo/apps/code-studio/progressRedux';
@@ -13,11 +15,14 @@ import Lab2Registry from '@cdo/apps/lab2/Lab2Registry';
 import {EVENTS} from '@cdo/apps/metrics/AnalyticsConstants';
 import {commonI18n} from '@cdo/apps/types/locale';
 import {RootState} from '@cdo/apps/types/redux';
+import experiments from '@cdo/apps/util/experiments';
 import {NetworkError} from '@cdo/apps/util/HttpClient';
 import {AppDispatch} from '@cdo/apps/util/reduxHooks';
+import {createUuid} from '@cdo/apps/utils';
 import {AiInteractionStatus as Status} from '@cdo/generated-scripts/sharedConstants';
 
 import {postAichatCompletionMessage} from '../../aichatApi';
+import {logChatEvent} from '../../helpers/logChatEvent';
 import {formatUserAddedSelectionContextForPrompt} from '../../helpers/userAddedSelectionContextFormatter';
 import {
   AichatContext,
@@ -26,9 +31,9 @@ import {
   CompletedChatMessage,
   ChatAsset,
   ModelParameters,
-  AiChatClientType,
   AnalyticsProperties,
   UserAddedSelectionContextItem,
+  AiChatClientType,
 } from '../../types';
 import {getNewRemoveId} from '../utils';
 
@@ -57,6 +62,8 @@ export const submitChatContents = createAsyncThunk(
   ) => {
     const dispatch = thunkAPI.dispatch as AppDispatch;
     const state = thunkAPI.getState() as RootState;
+    const isStreaming =
+      experiments.isEnabledAllowingQueryString('ai-chat-stream');
     const chatEventsCurrent = state.aichat.chatEventsCurrent;
     const {
       text,
@@ -71,9 +78,9 @@ export const submitChatContents = createAsyncThunk(
     } = newUserMessageInput;
 
     // Clear any staged files if present (used with multimodal models)
-    thunkAPI.dispatch(clearStagedFiles());
+    dispatch(clearStagedFiles());
     // Clear any user added context if present.
-    thunkAPI.dispatch(clearUserAddedSelectionContext());
+    dispatch(clearUserAddedSelectionContext());
 
     const aichatContext: AichatContext = {
       clientType,
@@ -96,8 +103,8 @@ export const submitChatContents = createAsyncThunk(
       chatMessageDisplayText = text;
     }
 
-    // Create the new user ChatCompleteMessage and add to chatMessages.
-    const newUserMessage: PendingChatMessage = {
+    // Create the new user ChatMessage and add to chatEventsCurrent.
+    const newUserMessage: PendingChatMessage & {updateId: string} = {
       role: Role.USER,
       status: Status.UNKNOWN,
       chatMessageText,
@@ -106,8 +113,20 @@ export const submitChatContents = createAsyncThunk(
       assets,
       userAddedSelectionContext,
       timestamp: Date.now(),
+      updateId: createUuid(),
     };
-    dispatch(setChatMessagePending(newUserMessage));
+    dispatch(addEventToChatEventsCurrent(newUserMessage));
+    dispatch(setChatMessageSent(true));
+
+    // Create the placeholder assistant ChatMessage used when streaming
+    const newAssistantMessage: PendingChatMessage & {updateId: string} = {
+      role: Role.ASSISTANT,
+      status: Status.UNKNOWN,
+      chatMessageText: '',
+      timestamp: Date.now(),
+      updateId: createUuid(),
+    };
+
     if (logLevelActivity) {
       logLevelActivity();
     }
@@ -157,51 +176,105 @@ export const submitChatContents = createAsyncThunk(
         sendAnalytics(EVENTS.SUBMIT_AICHAT_REQUEST_INITIATED, eventData)
       );
 
+      let streamingText = '';
+      let hasAddedAssistantMessage = false;
+
       messages = await postAichatCompletionMessage(
         newUserMessage,
         chatEventsCurrent.filter(isCompletedChatMessage),
         modelParameters,
-        aichatContext
+        aichatContext,
+        undefined,
+        isStreaming
+          ? {
+              onDelta: delta => {
+                streamingText += delta;
+                if (hasAddedAssistantMessage) {
+                  dispatch(
+                    updateChatMessageText({
+                      updateId: newAssistantMessage.updateId,
+                      chatMessageText: streamingText,
+                    })
+                  );
+                } else {
+                  dispatch(
+                    addEventToChatEventsCurrent({
+                      ...newAssistantMessage,
+                      chatMessageText: streamingText,
+                    })
+                  );
+                }
+                hasAddedAssistantMessage = true;
+              },
+            }
+          : undefined
       );
-      // In milliseconds
-      const responseTime = Date.now() - startTime;
-      dispatch(
-        sendAnalytics(EVENTS.SUBMIT_AICHAT_REQUEST_SUCCESS, {
-          ...eventData,
-          responseTime,
-        })
-      );
-      Lab2Registry.getInstance()
-        .getMetricsReporter()
-        .reportLoadTime('AichatModelResponseTime', responseTime, [
-          {
-            name: 'ModelId',
-            value: modelParameters.selectedModelId,
-          },
-        ]);
     } catch (error) {
-      await handleChatCompletionError(error as Error, newUserMessage, dispatch);
+      await handleChatCompletionError(
+        error as Error,
+        newUserMessage,
+        dispatch,
+        state.progress.viewAsUserId
+      );
       return;
     }
 
-    thunkAPI.dispatch(clearChatMessagePending());
+    const responseTime = Date.now() - startTime;
+    dispatch(
+      sendAnalytics(EVENTS.SUBMIT_AICHAT_REQUEST_SUCCESS, {
+        ...eventData,
+        responseTime,
+      })
+    );
+    Lab2Registry.getInstance()
+      .getMetricsReporter()
+      .reportLoadTime('AichatModelResponseTime', responseTime, [
+        {
+          name: 'ModelId',
+          value: modelParameters.selectedModelId,
+        },
+      ]);
+
     // Send a report that the user has started the aichat level after successfully sending
     // a chat message and then receiving a response from the chatbot.
     // A teacher will view that the level is now in progress.
     dispatch(sendProgressReport('aichat', TestResults.LEVEL_STARTED));
     messages.forEach(message => {
-      if (responseCallback && message.role === Role.ASSISTANT) {
-        message.chatMessageText = responseCallback(message.chatMessageText);
+      if (message.role === Role.ASSISTANT) {
+        message.chatMessageText =
+          responseCallback?.(message.chatMessageText) ??
+          message.chatMessageText;
+
+        if (isStreaming) {
+          dispatch(
+            updateChatMessageStatus({
+              updateId: newAssistantMessage.updateId,
+              status: message.status,
+            })
+          );
+          logChatEvent(message, state.progress.viewAsUserId);
+        } else {
+          dispatch(addChatEvent(message));
+        }
       }
-      dispatch(addChatEvent(message));
+      if (message.role === Role.USER) {
+        dispatch(
+          updateChatMessageStatus({
+            updateId: newUserMessage.updateId,
+            status: message.status,
+          })
+        );
+        logChatEvent(message, state.progress.viewAsUserId);
+      }
     });
   }
 );
 
 async function handleChatCompletionError(
   error: Error,
-  newUserMessage: PendingChatMessage,
-  dispatch: AppDispatch
+  newUserMessage: PendingChatMessage & {updateId: string},
+  dispatch: AppDispatch,
+  viewAsUserId: number | null
 ) {
   // Only send log report if not a 403 error.
   if (!(error instanceof NetworkError && error.response.status === 403)) {
@@ -210,8 +283,13 @@ async function handleChatCompletionError(
       .logError('Error in aichat completion request', error as Error);
   }
 
-  dispatch(clearChatMessagePending());
-  dispatch(addChatEvent({...newUserMessage, status: Status.ERROR}));
+  dispatch(
+    updateChatMessageStatus({
+      updateId: newUserMessage.updateId,
+      status: Status.ERROR,
+    })
+  );
+  logChatEvent({...newUserMessage, status: Status.ERROR}, viewAsUserId);
 
   // Display specific error notifications if the user was rate limited (HTTP 429) or not authorized (HTTP 403).
   // Otherwise, display a generic error assistant response.
