@@ -5,7 +5,7 @@ class AichatRequestsController < ApplicationController
   before_action :reassign_model_customizations, only: [:start_chat_completion]
 
   AICHAT_REQUEST_COUNT_PREFIX = "aichat/requests/".freeze
-  DEFAULT_REQUEST_LIMIT_PER_MIN = 50
+  DEFAULT_REQUEST_LIMIT_PER_MIN = 30
 
   DEFAULT_POLLING_INTERVAL_MS = 1000
   DEFAULT_POLLING_BACKOFF_RATE = 1.2
