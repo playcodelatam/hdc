@@ -44,18 +44,17 @@ export const HTMLPreview: React.FC = () => {
     const re = /([-.]?studio)?\.?(cdn-)?code.org/i;
     const environmentKey = location.hostname.replace(re, '');
     const subdomain = environmentKey.length > 0 ? `${environmentKey}.` : '';
-    const useLocalPrefixOverride = experiments.isEnabledAllowingQueryString(
-      experiments.LOCAL_WEBLAB2_PREVIEW
+    const useFullUrlOnLocal = experiments.isEnabledAllowingQueryString(
+      experiments.WEBLAB2_FULL_URLS
     );
     const isLocalhost = 'localhost' === environmentKey;
-    // When testing on localhost, it can be convenient to have a fixed subdomain
+    // When testing on localhost, it is convenient to have a fixed subdomain
     // to avoid having to give permissions to every channel id version of the preview url.
-    // Use the flag ?local-weblab2-preview=true or ?enableExperiments=local-weblab2-preview
-    // to enable the fixed prefix locally.
+    // Use the flag ?weblab2-full-urls=true or ?enableExperiments=weblab2-full-urls
+    // to use the true channel id based url on localhost (this makes it so having multiple tabs with different projects
+    // open at the same time works correctly).
     const prefix =
-      useLocalPrefixOverride && isLocalhost
-        ? 'localtesting'
-        : normalizedChannelId;
+      !useFullUrlOnLocal && isLocalhost ? 'localtesting' : normalizedChannelId;
     const port = isLocalhost && location.port ? `:${location.port}` : '';
     return `${location.protocol}//${prefix}.preview.${subdomain}codeprojects.org${port}`;
   }, [normalizedChannelId]);
@@ -63,15 +62,6 @@ export const HTMLPreview: React.FC = () => {
   const isAiTutorVersion = useAppSelector(
     state => state.lab2Project.viewingAiTutorVersion
   );
-
-  // The new preview is currently behind an experiment flag. We pass this flag
-  // through to the inner iframe via a query string so it knows whether or not to use the new preview.
-  const previewQueryString = useMemo(() => {
-    const useV2Preview = experiments.isEnabledAllowingQueryString(
-      experiments.WEBLAB2_PREVIEW_V2
-    );
-    return useV2Preview ? `?${experiments.WEBLAB2_PREVIEW_V2}=true` : '';
-  }, []);
 
   const [navigationHistory, setNavigationHistory] = useState<string[]>([]);
   const [navigationHistoryIndex, setNavigationHistoryIndex] = useState(-1);
@@ -415,7 +405,7 @@ export const HTMLPreview: React.FC = () => {
                   ? moduleStyles.desktopPreviewIframe
                   : moduleStyles.mobilePreviewIframe
               )}
-              src={`${previewUrl}${previewQueryString}`}
+              src={previewUrl}
             />
           </div>
         )}
