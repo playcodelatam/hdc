@@ -1,9 +1,11 @@
 import {Typography} from '@mui/material';
 import _ from 'lodash';
-import React, {useState} from 'react';
+import React, {useState, useEffect, useMemo} from 'react';
 import {useSelector} from 'react-redux';
 
+import {MultiFileSource} from '@cdo/apps/lab2/types';
 import {getSelectedUnitId} from '@cdo/apps/redux/unitSelectionRedux';
+import CodeWidget from '@cdo/apps/templates/studentSnapshot/CodeWidget';
 import {LessonOption} from '@cdo/apps/templates/teacherDashboardShared/LessonSelector';
 import HttpClient from '@cdo/apps/util/HttpClient';
 import {useAppSelector} from '@cdo/apps/util/reduxHooks';
@@ -16,17 +18,21 @@ import WidgetTemplate from './widgetTemplate';
 
 import styles from './studentSnapshot.module.scss';
 
-interface LessonsData {
+interface UnitLessonsResponse {
   lessons: LessonOption[];
   hasUnnumberedLessons: boolean;
 }
 
-const getLessons = (unitId: number) =>
-  HttpClient.fetchJson<LessonsData>(
-    `/student_snapshots/lessons/${unitId}`
-  ).then(response => response?.value);
+interface PythonlabLevel {
+  id: number;
+  name: string;
+  exemplarSources?: MultiFileSource;
+}
 
-const lessonsCachedLoader = _.memoize(getLessons);
+interface LessonData {
+  pythonlabLevel?: PythonlabLevel | null;
+  cfuLevels?: Array<{id: number; name: string}>;
+}
 
 interface CFULevel {
   id: number;
@@ -43,49 +49,94 @@ interface CFULevelsData {
   cfu_levels: CFULevel[];
 }
 
+const getUnitLessons = (unitId: number) =>
+  HttpClient.fetchJson<UnitLessonsResponse>(
+    `/student_snapshots/units/${unitId}/lessons`
+  ).then(response => response?.value);
+
+const getLessonData = (lessonId: number, includeParams: string[]) => {
+  const params = new URLSearchParams();
+  if (includeParams.includes('pythonlab')) {
+    params.append('include_pythonlab', 'true');
+  }
+  if (includeParams.includes('cfu')) {
+    params.append('include_cfu', 'true');
+  }
+
+  return HttpClient.fetchJson<LessonData>(
+    `/student_snapshots/lessons/${lessonId}/data?${params}`
+  ).then(response => response?.value);
+};
+
+const unitLessonsCachedLoader = _.memoize(getUnitLessons);
+
 const getCFULevels = (lessonId: number): Promise<CFULevel[]> => {
   return HttpClient.fetchJson<CFULevelsData>(
-    `/student_snapshots/cfu_levels/${lessonId}`
+    `/student_snapshots/lessons/${lessonId}/cfu_levels`
   ).then(response => response?.value?.cfu_levels || []);
 };
 
 const StudentSnapshot: React.FC = () => {
-  const [selectedStudentId, setSelectedStudentId] = React.useState<
-    number | null
-  >(null);
-
-  const [lessons, setLessons] = useState<LessonOption[]>([]);
-  const [selectedLessonId, setSelectedLessonId] = useState<number | null>(null);
-  const [isLessonsLoading, setIsLessonsLoading] = useState<boolean>(false);
+  const [selectedStudentId, setSelectedStudentId] = useState<number | null>(
+    null
+  );
+  const [unitLessons, setUnitLessons] = useState<LessonOption[]>([]);
+  const [isUnitLessonsLoading, setIsUnitLessonsLoading] =
+    useState<boolean>(false);
   const [hasUnnumberedLessons, setHasUnnumberedLessons] =
     useState<boolean>(false);
   const [cfuLevels, setCfuLevels] = useState<CFULevel[]>([]);
   const [isCfuLevelsLoading, setIsCfuLevelsLoading] = useState<boolean>(false);
 
+  const [selectedLessonId, setSelectedLessonId] = useState<number | null>(null);
+  const [lessonData, setLessonData] = useState<LessonData | null>(null);
+  const [isLessonDataLoading, setIsLessonDataLoading] =
+    useState<boolean>(false);
+
   const {selectedStudents} = useAppSelector(state => state.teacherSections);
 
-  const selectedStudent = React.useMemo(
+  const selectedStudent = useMemo(
     () => selectedStudents.find(student => student.id === selectedStudentId),
     [selectedStudentId, selectedStudents]
   );
 
   const selectedUnitId = useSelector(getSelectedUnitId);
-  React.useEffect(() => {
+
+  const exemplarCode = lessonData?.pythonlabLevel?.exemplarSources;
+
+  useEffect(() => {
     if (selectedUnitId) {
-      setIsLessonsLoading(true);
-      lessonsCachedLoader(selectedUnitId)
-        .then(lessonsData => {
-          setLessons(lessonsData.lessons);
-          setHasUnnumberedLessons(lessonsData.hasUnnumberedLessons);
+      setIsUnitLessonsLoading(true);
+      unitLessonsCachedLoader(selectedUnitId)
+        .then(response => {
+          setUnitLessons(response.lessons);
+          setHasUnnumberedLessons(response.hasUnnumberedLessons);
         })
         .finally(() => {
-          setIsLessonsLoading(false);
+          setIsUnitLessonsLoading(false);
         });
     }
   }, [selectedUnitId]);
 
+  // fetch last PythonLab exemplar code
+  useEffect(() => {
+    if (selectedLessonId) {
+      setIsLessonDataLoading(true);
+      // Specify which widgets/data you need
+      getLessonData(selectedLessonId, ['pythonlab'])
+        .then(data => {
+          setLessonData(data);
+        })
+        .finally(() => {
+          setIsLessonDataLoading(false);
+        });
+    } else {
+      setLessonData(null);
+    }
+  }, [selectedLessonId]);
+
   // Fetch CFU levels when lesson changes
-  React.useEffect(() => {
+  useEffect(() => {
     if (selectedLessonId) {
       setIsCfuLevelsLoading(true);
       getCFULevels(selectedLessonId)
@@ -114,10 +165,10 @@ const StudentSnapshot: React.FC = () => {
   return (
     <div className={styles.snapshotContainer}>
       <Header
-        lessons={lessons}
+        lessons={unitLessons}
         selectedLessonId={selectedLessonId}
         setSelectedLessonId={setSelectedLessonId}
-        isLessonsLoading={isLessonsLoading}
+        isLessonsLoading={isUnitLessonsLoading}
         selectedStudent={selectedStudent}
         setSelectedStudentId={setSelectedStudentId}
         hasUnnumberedLessons={hasUnnumberedLessons}
@@ -146,9 +197,12 @@ const StudentSnapshot: React.FC = () => {
         <WidgetTemplate widgetName="Long Widget" gridWidth={3} gridHeight={1}>
           <div>content</div>
         </WidgetTemplate>
-        <WidgetTemplate widgetName="Big Widget" gridWidth={2} gridHeight={2}>
-          <div>big content</div>
-        </WidgetTemplate>
+        <CodeWidget
+          codeData={exemplarCode}
+          widgetName="Exemplar Code"
+          gridWidth={1}
+          loading={isLessonDataLoading}
+        />
         <WidgetTemplate
           widgetName="Small Widget 1"
           gridWidth={1}
